@@ -2,6 +2,29 @@
 
 All notable changes to this add-on. Newest first.
 
+## 0.22.0 (fork)
+
+Works with any firmware; firmware 1.4.0 sends the new samples.
+
+### Added: wake-word samples at rest
+
+- With `trigger_capture` and the device's "Share wake trigger audio" switch,
+  the add-on stores **near misses** (the live model run a second time at a
+  lower cutoff almost fired, and no wake followed) and, with the device's
+  "Share ambient audio samples" switch too, a few **ambient** clips of idle room
+  sound an hour. They are the training and test negatives a false wake needs
+  (TV, kids, kitchen noise), and near misses also catch wake words the model
+  missed.
+- Samples have their own retention pool (`WAKE_SAMPLE_TTL_DAYS` 14,
+  `WAKE_SAMPLE_MAX_FILES` 2000), so they never push wake clips out, and are
+  logged with the model that was live. The weekly report counts them.
+
+### Fixed
+
+- The event log gets a `trigger` row when a wake's trigger clip lands. The
+  outcome row is written before the clip arrives, so it always said
+  `has_trigger: false`.
+
 ## 0.21.1 (fork)
 
 Works with any firmware; firmware 1.3.3 adds the device-side half of the

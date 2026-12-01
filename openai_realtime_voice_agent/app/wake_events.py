@@ -47,7 +47,12 @@ logger = logging.getLogger(__name__)
 PROBE_DIR = "/share/voice-probes"
 META_SUBDIR = "meta"
 SAMPLE_RATE = 16000
-UNLABELED_PREFIXES = ("probe_", "trigger_", "candidate_")
+UNLABELED_PREFIXES = ("probe_", "trigger_", "candidate_", "nearmiss_", "ambient_")
+# Wake-word training samples sent by the device at rest (opt-in): a clip the
+# live model almost fired on (near_miss) or random idle room sound (ambient).
+# Their own retention pool, so they never push wake clips out.
+SAMPLE_KINDS = {"near_miss": "nearmiss_", "ambient": "ambient_"}
+SAMPLE_PREFIXES = tuple(SAMPLE_KINDS.values())
 LABELED_PREFIX = "falsewake_"
 _SAFE = re.compile(r"[^A-Za-z0-9_.-]+")
 
@@ -75,6 +80,8 @@ class CaptureConfig:
     flag_window_s: float = 30.0
     queued_flag_window_s: float = 600.0
     max_events_logged: int = 5000
+    sample_ttl_days: int = 14
+    max_samples: int = 2000
 
     @property
     def stores_metadata(self) -> bool:
@@ -98,6 +105,8 @@ class CaptureConfig:
             probe_dir=os.environ.get("WAKE_CAPTURE_DIR", PROBE_DIR),
             unlabeled_ttl_days=_env_int("WAKE_CAPTURE_TTL_DAYS", 30),
             labeled_ttl_days=_env_int("WAKE_LABEL_TTL_DAYS", 180),
+            sample_ttl_days=_env_int("WAKE_SAMPLE_TTL_DAYS", 14),
+            max_samples=_env_int("WAKE_SAMPLE_MAX_FILES", 2000),
             max_unlabeled=_env_int("WAKE_CAPTURE_MAX_FILES", 500),
             flag_window_s=float(_env_int("FALSE_WAKE_FLAG_WINDOW_S", 30)),
         )
@@ -211,13 +220,19 @@ class ProbeArchive:
         with the last labeled clip of their event.
         """
         now = self._now()
-        removed = {"unlabeled": 0, "labeled": 0}
+        removed = {"unlabeled": 0, "labeled": 0, "samples": 0}
         entries = self._entries()
         pools = {
             "unlabeled": (
-                sorted(e for e in entries if not e[1].startswith(LABELED_PREFIX)),
+                sorted(e for e in entries
+                       if not e[1].startswith(LABELED_PREFIX) and not e[1].startswith(SAMPLE_PREFIXES)),
                 self.config.unlabeled_ttl_days * 86400,
                 self.config.max_unlabeled,
+            ),
+            "samples": (
+                sorted(e for e in entries if e[1].startswith(SAMPLE_PREFIXES)),
+                self.config.sample_ttl_days * 86400,
+                self.config.max_samples,
             ),
             "labeled": (
                 sorted(e for e in entries if e[1].startswith(LABELED_PREFIX)),
@@ -250,7 +265,7 @@ class ProbeArchive:
                         os.remove(os.path.join(self.meta_dir, f"{stem}.json"))
                     except OSError:
                         pass
-        if removed["unlabeled"] or removed["labeled"]:
+        if any(removed.values()):
             logger.info(f"🧹 wake capture retention removed {removed}")
         return removed
 
@@ -388,8 +403,47 @@ class WakeEventStore:
         return self._save_clip(event, "probe_path", "probe_", "", pcm, SAMPLE_RATE)
 
     def save_trigger(self, event: WakeEvent, pcm: bytes, rate: int = SAMPLE_RATE) -> str:
-        """Persist the device's pre-wake trigger snippet (audio mode only)."""
-        return self._save_clip(event, "trigger_path", "trigger_", "_trigger", pcm, rate)
+        """Persist the device's pre-wake trigger snippet (audio mode only).
+
+        The outcome row is usually written before the clip arrives (the device
+        sends it after the turn), so a ``trigger`` row records that it landed.
+        """
+        path = self._save_clip(event, "trigger_path", "trigger_", "_trigger", pcm, rate)
+        if path:
+            self._log(event, "trigger")
+        return path
+
+    def save_sample(self, device_id: str, kind: str, sample_id: str, pcm: bytes,
+                    rate: int = SAMPLE_RATE) -> str:
+        """Persist a training sample the device sent at rest (audio mode only).
+
+        ``near_miss``: the 5 s before a shadow-model detection that no real
+        wake followed. ``ambient``: 5 s of idle room sound. The device's last
+        known wake-word model is recorded with it, so a clip is always scored
+        against the model that was live.
+        """
+        prefix = SAMPLE_KINDS.get(kind)
+        if prefix is None or not pcm or not self.storing_audio():
+            return ""
+        device_id = safe_token(device_id, 64) or "unknown"
+        sample_id = safe_token(sample_id, 40) or uuid.uuid4().hex[:12]
+        now_wall = self._wall()
+        ms = int((now_wall % 1) * 1000)
+        stamp = time.strftime("%Y%m%d_%H%M%S", time.localtime(now_wall)) + f"_{ms:03d}"
+        last = self.latest(device_id)
+        model_meta = {}
+        if last is not None:
+            model_meta = {k: getattr(last, k) for k in ("model", "model_sha", "cutoff", "window", "tier")}
+        event = WakeEvent(device_id=device_id, turn_id=sample_id, t_mono=self._clock(), wall=now_wall,
+                          source=kind, stem=f"{stamp}_{device_id}_{sample_id}", **model_meta)
+        try:
+            event.trigger_path = self.archive.write_wav(f"{prefix}{event.stem}.wav", pcm, rate)
+            self.archive.prune()
+        except Exception as e:
+            logger.warning(f"⚠️ wake sample write failed: {e!r}")
+            return ""
+        self._log(event, kind)
+        return event.trigger_path
 
     # -- labels -------------------------------------------------------------
     def flag_false_wake(
@@ -589,6 +643,7 @@ def weekly_report(log_paths: List[str], now: Optional[float] = None, days: int =
     labels: Dict[str, set] = {}
     candidates: Dict[str, set] = {}
     shadows: Dict[str, Dict[str, int]] = {}
+    samples: Dict[str, Dict[str, int]] = {}
     outcomes: Dict[str, int] = {}
     models: Dict[str, int] = {}
     methods: Dict[str, int] = {}
@@ -618,11 +673,14 @@ def weekly_report(log_paths: List[str], now: Optional[float] = None, days: int =
                         per_model = shadows.setdefault(device, {})
                         model = rec.get("model") or "unknown"
                         per_model[model] = per_model.get(model, 0) + 1
+                    elif rec.get("kind") in SAMPLE_KINDS:
+                        per_kind = samples.setdefault(device, {})
+                        per_kind[rec["kind"]] = per_kind.get(rec["kind"], 0) + 1
                     if rec.get("kind") in ("outcome", "label", "candidate") and rec.get("outcome"):
                         outcomes[rec["outcome"]] = outcomes.get(rec["outcome"], 0) + 1
         except FileNotFoundError:
             continue
-    devices = sorted(set(wakes) | set(labels) | set(candidates) | set(shadows))
+    devices = sorted(set(wakes) | set(labels) | set(candidates) | set(shadows) | set(samples))
     per_device = {}
     for device in devices:
         n_wakes = len(wakes.get(device, ()))
@@ -634,6 +692,7 @@ def weekly_report(log_paths: List[str], now: Optional[float] = None, days: int =
             "flags_per_day": round(n_flags / days, 3),
             "flag_rate": round(n_flags / n_wakes, 4) if n_wakes else None,
             "shadow_detections": shadows.get(device, {}),
+            "samples": samples.get(device, {}),
         }
     total_wakes = sum(v["wakes"] for v in per_device.values())
     total_flags = sum(v["false_wake_flags"] for v in per_device.values())

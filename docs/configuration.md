@@ -114,7 +114,7 @@ network.
 | Option | Default | Purpose / when to change |
 |---|---|---|
 | `wake_capture` | `auto` | What is kept about wakes, on this host only: `off` = nothing; `metadata` = counters and wake metadata (time, device, model, cutoff, window, your flags), no audio; `audio` = metadata plus a short clip after each wake for reviewing false wakes; `auto` = `audio` if `enable_recording` is on, else `metadata`. See [Wake-word learning](wake-word-learning.md). |
-| `trigger_capture` | `false` | Also keep the ~1.5 s **before** each wake (what the model fired on). Needs `wake_capture: audio` **and** the device's "Share wake trigger audio" switch. |
+| `trigger_capture` | `false` | Also keep the 5 s **before** each wake (what the model fired on), and accept near-miss and ambient samples from firmware 1.4.0+. Needs `wake_capture: audio` **and** the device's "Share wake trigger audio" switch. |
 | `log_transcripts` | `false` | Write what you and the assistant said into the add-on log. Off by default — transcripts are personal data. |
 | `device_token` | *(empty)* | Shared secret each Voice PE must present (the firmware's `va_token`). Empty = any host on your network can connect; the add-on logs a warning. |
 | `device_auth` | `auto` | `auto` = require the token once one is set; `permissive` = accept devices without it but log them (use while reflashing); `enforce` = require it; `off` = never check. `enforce`/`permissive` without a token fall back to `off` with a warning. |
@@ -333,6 +333,8 @@ Firmware-side controls in Home Assistant, not in YAML:
   sensitive, for every wake word.
 - **"Share wake trigger audio" switch** — off by default; the device's half of
   the `trigger_capture` consent.
+- **"Share ambient audio samples" switch** — off by default; also needs the
+  trigger switch. A few random 5 s idle clips an hour as wake-word negatives.
 - **"Wake word operating point"** diagnostic — model, SHA-256 prefix, cutoff,
   window and tier currently in use.
 

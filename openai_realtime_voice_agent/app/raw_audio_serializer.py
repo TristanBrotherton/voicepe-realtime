@@ -491,8 +491,10 @@ class RawAudioSerializer(FrameSerializer):
         if data.get("last"):
             pcm = b"".join(self._trigger_chunks.pop(turn_id, []))
             rate = data.get("rate") if data.get("rate") in (16000,) else 16000
+            # A wake's trigger clip has no kind; a sample sent at rest names one.
+            kind = data.get("kind") if data.get("kind") in ("near_miss", "ambient") else ""
             if pcm and len(pcm) % 2 == 0:
-                await self._call("trigger_audio", turn_id, pcm, rate)
+                await self._call("trigger_audio", turn_id, pcm, rate, kind)
         # Never keep chunks from abandoned turns around.
         for stale in [t for t in self._trigger_chunks if t != turn_id]:
             self._trigger_chunks.pop(stale, None)

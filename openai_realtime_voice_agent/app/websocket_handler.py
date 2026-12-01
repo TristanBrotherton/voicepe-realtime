@@ -1452,11 +1452,16 @@ class WebSocketHandler:
                     ended()
             serializer.set_turn_metrics_handler(_on_turn_metrics)
 
-            async def _on_trigger_audio(turn_id, pcm, rate):
+            async def _on_trigger_audio(turn_id, pcm, rate, kind=""):
+                loop = asyncio.get_running_loop()
+                if kind:
+                    if self.trigger_capture:
+                        await loop.run_in_executor(None, self.wake_events.save_sample,
+                                                   connection.device_id, kind, turn_id, pcm, rate)
+                    return
                 event = self.wake_events.find(connection.device_id, turn_id)
                 if event is None:
                     return
-                loop = asyncio.get_running_loop()
                 await loop.run_in_executor(None, self.wake_events.save_trigger, event, pcm, rate)
             serializer.set_trigger_audio_handler(_on_trigger_audio)
 

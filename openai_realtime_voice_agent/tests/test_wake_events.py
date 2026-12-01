@@ -114,6 +114,50 @@ class TestLabeling(StoreTestCase):
         self.store.flag_false_wake("kitchen", "double_press")
         self.assertTrue(any(n.startswith("falsewake_") and n.endswith("_trigger.wav") for n in self.wavs()))
 
+    def test_trigger_row_logged_when_clip_lands(self):
+        event = self.store.record_wake("kitchen", "k1")
+        self.store.set_outcome("kitchen", "k1", "no_speech")
+        self.store.save_trigger(event, PCM_1S)
+        with open(os.path.join(self.dir, "meta", "events-test.jsonl")) as f:
+            rows = [json.loads(line) for line in f]
+        self.assertEqual([r["kind"] for r in rows], ["wake", "outcome", "trigger"])
+        self.assertFalse(rows[1]["has_trigger"])
+        self.assertTrue(rows[2]["has_trigger"])
+
+    def test_samples_saved_with_live_model_and_logged(self):
+        self.store.record_wake("kitchen", "k1", model="hey_leonard", model_sha="63271063", cutoff=0.729, window=3)
+        path = self.store.save_sample("kitchen", "near_miss", "ab12cd34-n1", PCM_1S)
+        self.assertTrue(os.path.basename(path).startswith("nearmiss_"))
+        self.store.save_sample("kitchen", "ambient", "ab12cd34-a2", PCM_1S)
+        self.assertEqual(self.store.save_sample("kitchen", "bogus", "x", PCM_1S), "")
+        names = self.wavs()
+        self.assertEqual(sum(n.startswith("nearmiss_") for n in names), 1)
+        self.assertEqual(sum(n.startswith("ambient_") for n in names), 1)
+        with open(os.path.join(self.dir, "meta", "events-test.jsonl")) as f:
+            rows = [json.loads(line) for line in f]
+        near = [r for r in rows if r["kind"] == "near_miss"][0]
+        self.assertEqual((near["model_sha"], near["window"], near["source"]), ("63271063", 3, "near_miss"))
+        # Samples never enter the per-device wake ring.
+        self.assertEqual(self.store.latest("kitchen").turn_id, "k1")
+
+    def test_samples_have_their_own_retention_pool(self):
+        config = CaptureConfig(mode="audio", probe_dir=self.dir, max_unlabeled=2, max_samples=3)
+        archive = ProbeArchive(config, now=lambda: 1_000_000.0)
+        names = ["probe_a.wav", "trigger_a_trigger.wav"] + [f"ambient_{i}.wav" for i in range(5)]
+        for i, name in enumerate(names):
+            path = os.path.join(self.dir, name)
+            with open(path, "wb") as f:
+                f.write(b"x")
+            os.utime(path, (1_000_000.0 - 1000 + i,) * 2)
+        archive.prune()
+        self.assertEqual(self.wavs(), ["ambient_2.wav", "ambient_3.wav", "ambient_4.wav",
+                                       "probe_a.wav", "trigger_a_trigger.wav"])
+
+    def test_metadata_mode_stores_no_samples(self):
+        store = WakeEventStore(CaptureConfig(mode="metadata", probe_dir=self.dir), instance="m")
+        self.assertEqual(store.save_sample("kitchen", "ambient", "a1", PCM_1S), "")
+        self.assertEqual(self.wavs(), [])
+
     def test_candidates_never_become_training_negatives(self):
         event = self.store.record_wake("kitchen", "k1")
         self.store.save_probe(event, PCM_1S)
