@@ -100,7 +100,7 @@ class TestControlDispatch(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.calls, [])
         await self.send({"type": "trigger_audio", "turn": "t-2", "seq": 1, "last": 1, "rate": 16000,
                          "b64": base64.b64encode(pcm[half:]).decode()})
-        self.assertEqual(self.calls, [("trigger", ("t-2", pcm, 16000))])
+        self.assertEqual(self.calls, [("trigger", ("t-2", pcm, 16000, ""))])
 
     async def test_five_second_trigger_in_firmware_sized_chunks(self):
         # Firmware sends a 5 s pre-roll as 2048-sample (128 ms) text frames.
@@ -114,7 +114,21 @@ class TestControlDispatch(unittest.IsolatedAsyncioTestCase):
             if seq == len(parts) - 1:
                 msg["last"] = 1
             await self.send(msg)
-        self.assertEqual(self.calls, [("trigger", ("t-5", pcm, 16000))])
+        self.assertEqual(self.calls, [("trigger", ("t-5", pcm, 16000, ""))])
+
+    async def test_samples_at_rest_carry_their_kind(self):
+        self.ser.set_trigger_audio_handler(self.record("trigger"))
+        pcm = bytes(range(256)) * 2
+        b64 = base64.b64encode(pcm).decode()
+        await self.send({"type": "trigger_audio", "turn": "ab12cd34-n1", "last": 1, "kind": "near_miss", "b64": b64})
+        await self.send({"type": "trigger_audio", "turn": "ab12cd34-a2", "last": 1, "kind": "ambient", "b64": b64})
+        # An unknown kind is treated as a wake's trigger clip, never trusted.
+        await self.send({"type": "trigger_audio", "turn": "ab12cd34-x3", "last": 1, "kind": "../evil", "b64": b64})
+        self.assertEqual(self.calls, [
+            ("trigger", ("ab12cd34-n1", pcm, 16000, "near_miss")),
+            ("trigger", ("ab12cd34-a2", pcm, 16000, "ambient")),
+            ("trigger", ("ab12cd34-x3", pcm, 16000, "")),
+        ])
 
     async def test_trigger_audio_size_limit_and_bad_base64(self):
         self.ser.set_trigger_audio_handler(self.record("trigger"))

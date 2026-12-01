@@ -49,10 +49,25 @@ All of it stays on your Home Assistant host, under `/share/voice-probes/`.
 | `audio` | Metadata plus a short clip of the audio **after** each wake, for reviewing false wakes |
 | `auto` (default) | `audio` if the legacy `enable_recording` debug option is on, otherwise `metadata` |
 
-`trigger_capture` adds the ~1.5 s **before** a wake: the sound the model
+`trigger_capture` adds the 5 s **before** a wake: the sound the model
 actually fired on, which is what a hard negative needs. It requires
 `wake_capture: audio` **and** the device's own "Share wake trigger audio"
 switch, so neither side can enable it alone.
+
+With the same two consents, firmware 1.4.0 and later can also send training
+samples while the device is at rest (never during a conversation):
+
+- **Near misses** (`nearmiss_`): run the live model a second time at a lower
+  cutoff with the [shadow package](https://github.com/TristanBrotherton/voicepe-realtime-firmware/blob/main/packages/wake-word-shadow.yaml).
+  When it fires and no real wake follows within 1.5 s, the 5 s before it is
+  sent: a sound the model almost woke on, or a wake word it missed. At most 20
+  an hour.
+- **Ambient sound** (`ambient_`): with the device's "Share ambient audio
+  samples" switch also on, about `ambient_samples_per_hour` (4) random 5 s
+  clips of idle room sound an hour. They are the everyday sound a model must
+  not fire on.
+
+Both are logged with the model that was live, so they can be scored against it.
 
 Retention runs automatically:
 
@@ -60,9 +75,10 @@ Retention runs automatically:
 |---|---|---|
 | Unlabeled clips (`probe_`, `trigger_`, `candidate_`) | `wake_capture_ttl_days` (30) | 500 files |
 | Labeled false wakes (`falsewake_`) | `wake_label_ttl_days` (180) | 1000 files |
+| Samples at rest (`nearmiss_`, `ambient_`) | `WAKE_SAMPLE_TTL_DAYS` (14) | `WAKE_SAMPLE_MAX_FILES` (2000) |
 
 The pools are separate: a burst of ordinary wakes can never push a labeled
-false wake out. **Guest mode:** set `guest_mode_entity` to an `input_boolean`;
+false wake out, and samples never push wake clips out. **Guest mode:** set `guest_mode_entity` to an `input_boolean`;
 while it is on (checked every 30 s), nothing about wakes is stored.
 
 Administration from inside the add-on container:
