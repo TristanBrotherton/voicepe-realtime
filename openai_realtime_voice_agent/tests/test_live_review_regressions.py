@@ -273,6 +273,10 @@ class ProductionDrainWiring(GateWiringCase):
             marker={'type':'output_batch_end','output_batch_id':'exact','pcm_bytes':4800,'sample_rate':24000}
             encoded=await c.serializer.serialize(OutputTransportMessageFrame(message=marker))
             self.assertEqual(json.loads(encoded),marker)
+            # The wire form, not just the decoded dict: the firmware finds these
+            # as exact substrings and silently drops a marker with spaces in it.
+            for needle in ('"type":"output_batch_end"','"output_batch_id":"exact"','"pcm_bytes":4800'):
+                self.assertIn(needle,encoded)
             await self.send(c,{'type':'turn_metrics','turn':'wake_review',**metrics('exact')})
             self.assertEqual(output,['exact'])
             self.assertEqual(len(device),1)

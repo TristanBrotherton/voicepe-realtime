@@ -2059,6 +2059,15 @@ class WebSocketHandler:
             gate = connection.session_gate
             if gate is not None:
                 gate.note_device_disconnected()
+            # Held confirmations carry this connection's wake/turn counters,
+            # which restart with the next connection: drop them so a repeat
+            # after a reconnect is held afresh (#89).
+            action_gate = getattr(connection.openai_service, "action_gate", None)
+            if action_gate is not None:
+                try:
+                    action_gate.cancel_device(device_id)
+                except Exception as e:
+                    logger.debug(f"cancel held confirmations for {device_id} failed: {e!r}")
             removed = await self.devices.remove(connection)
             if not removed and connection.openai_service is not None and self.session_manager:
                 self.session_manager.handle_client_disconnect(
