@@ -304,7 +304,15 @@ devices:
     voice: cedar               # GPT-Live voice for this device, prompts included
     live_max_usd_per_day: 1    # its own GPT-Live caps and ledger
     live_max_session_minutes_per_day: 20
+    tool_denylist: script__garden_*,intent_script__GateOpen  # optional: never run these here
 ```
+
+`tool_denylist` lists tools this device may never run: comma-separated tool
+names, shell-style wildcards allowed (`script__garden_*`), matched with or
+without the `server__` prefix, any letter case. The device is not offered
+them, and the add-on refuses them below the model if they are called anyway.
+Useful on a test device, so a misheard trial phrase cannot run a real
+household script.
 
 A device is recognised by the `device_id` in its URL
 (`ws://<ha-host>:8080/?device_id=hallway`, any letter case), else by its own

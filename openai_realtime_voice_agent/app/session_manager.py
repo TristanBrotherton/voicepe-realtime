@@ -328,7 +328,12 @@ class SessionManager:
 
 
 class ContextInitializer(FrameProcessor):
-    """Processor that sends cached context after StartFrame has passed through the pipeline."""
+    """Puts a reconnecting device's cached messages back into the local context.
+
+    Realtime runtime only. The frame updates the add-on's own conversation
+    context; it is not sent to OpenAI as conversation items, so the new
+    Realtime session starts without that history (#92). GPT-Live restores
+    history itself (``restorable_messages`` in app/main.py)."""
     
     def __init__(self, context_aggregator, cached_context, client_id, **kwargs):
         super().__init__(**kwargs)
@@ -353,7 +358,8 @@ class ContextInitializer(FrameProcessor):
                     # The bot will wait for the user to speak first
                     update_frame = LLMMessagesUpdateFrame(messages=messages, run_llm=False)
                     await self.context_aggregator.user().push_frame(update_frame)
-                    logger.info(f"📤 Sent cached context ({len(messages)} messages) to OpenAI for client {self.client_id} (waiting for user)")
+                    logger.info(f"💾 Restored {len(messages)} cached messages into the local context for client {self.client_id} "
+                                "(Realtime runtime: not resent to OpenAI; history restore is GPT-Live only)")
                     self.context_sent = True
             return
         

@@ -213,8 +213,9 @@ configuration:
     name: "⚙️ Advanced · Conversation resume window (seconds)"
     description: >-
       If the device reconnects within this many seconds (Wi-Fi blip, add-on
-      restart), the conversation continues where it left off. 300 (5 min) is
-      a good default; 0 = always start fresh.
+      restart), the conversation continues where it left off (GPT-Live only;
+      the Realtime runtime starts fresh). 300 (5 min) is a good default;
+      0 = always start fresh.
   max_context_messages:
     name: "⚙️ Advanced · Conversation memory size"
     description: >-
@@ -679,5 +680,7 @@ configuration:
       (chain_prime_ms, default 200), its start cushion (utt_cushion_ms,
       default 0) and how far ahead of the device's playout audio is sent
       (speaker_lead_cap_ms, 500 to 5000, default 2000; see
-      docs/device-protocol.md). Anything left out uses the
+      docs/device-protocol.md). tool_denylist lists tools this device
+      may never run (comma separated, wildcards allowed, e.g.
+      script__garden_*), such as on a test device. Anything left out uses the
       setting above. Empty: one set of settings for every device, as before.

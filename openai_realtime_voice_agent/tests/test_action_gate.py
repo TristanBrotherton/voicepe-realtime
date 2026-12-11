@@ -176,6 +176,26 @@ class TestClassification(unittest.IsolatedAsyncioTestCase):
         self.assertTrue((await g.check("HassTurnOn", {"name": "side gate"})).requires_confirmation)
         self.assertFalse((await g.check("HassTurnOn", {"name": "hall lamp"})).requires_confirmation)
 
+    async def test_cover_calls_without_a_name_or_class_are_held_when_they_reach_a_garage(self):
+        async def area_entities(area, _domain):
+            return {"Garage": ["cover.garage"], "Office": ["cover.blinds"]}.get(area, [])
+
+        g = ActionGate(directory=EntityDirectory(fetch_states, area_entities))
+        for args in ({"domain": ["cover"], "area": "Garage"}, {"domain": ["cover"]},
+                     {"device_class": ["garage"]}):
+            self.assertTrue((await g.check("intent__HassTurnOn", args)).requires_confirmation, args)
+        for args in ({"domain": ["cover"], "area": "Office"}, {"domain": ["cover"], "device_class": ["blind"]}):
+            self.assertFalse((await g.check("intent__HassTurnOn", args)).requires_confirmation, args)
+        closing = await g.check("intent__HassTurnOff", {"domain": ["cover"], "area": "Garage"})
+        self.assertFalse(closing.requires_confirmation)
+
+    def test_unknown_confirm_actions_words_are_reported_and_ignored(self):
+        with self.assertLogs("app.action_gate", level="WARNING") as logs:
+            g = ActionGate(rules=["lock", "doors", "valve"])
+        self.assertEqual(g.rules, {"lock"})
+        self.assertEqual(g.unknown_rules, ["doors", "valve"])
+        self.assertIn("doors", logs.output[0])
+
     async def test_scripts_and_agent_requests(self):
         g = gate()
         g.tool_descriptions["front_entry"] = "Unlocks the front entry for guests"
@@ -223,6 +243,16 @@ class TestPending(unittest.TestCase):
         a = self.g.request("kitchen", "HassTurnOff", {"name": "Front Door"}, self._noop, "unlock", 0, 1)
         b = self.g.request("kitchen", "HassTurnOff", {"name": "Front Door"}, self._noop, "unlock", 0, 1)
         self.assertEqual(a.confirm_id, b.confirm_id)
+
+    def test_repeated_request_after_a_new_wake_is_held_afresh(self):
+        a = self.g.request("kitchen", "HassTurnOff", {"name": "Front Door"}, self._noop, "unlock", 0, 1)
+        self.t += 20  # no answer; the user wakes the device and asks again
+        b = self.g.request("kitchen", "HassTurnOff", {"name": "Front Door"}, self._noop, "unlock", 2, 2)
+        self.assertNotEqual(a.confirm_id, b.confirm_id)
+        self.assertIsNone(self.g.take(a.confirm_id, "kitchen", 3, 2)[0], "the stale hold is gone")
+        self.t += 20  # 40 s after the first request, 20 s after the second
+        pending, error = self.g.take(b.confirm_id, "kitchen", 3, 2)
+        self.assertIsNotNone(pending, error)
 
     def test_result_tells_the_model_nothing_happened(self):
         p = self.g.request("kitchen", "HassTurnOff", {}, self._noop, "unlock Front Door", 0, 1)

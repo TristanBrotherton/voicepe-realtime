@@ -58,7 +58,7 @@ from app.voice_runtime import (
     resolve_voice_runtime,
 )
 from app.device_auth import DeviceAuth
-from app.device_config import DeviceDirectory
+from app.device_config import DeviceDirectory, tool_denied
 from app.spoken_prompts import (
     DEFAULT_SILENT_ACK_TOOLS,
     DEFAULT_SLOW_TOOLS,
@@ -1598,6 +1598,9 @@ class Application:
                     logger.warning(f"⚠️ Error caching context from old service for client {client_id}: {e}")
 
             all_tools, mcp_tools_schema = await self._assemble_tools()
+            # devices[].tool_denylist: this device is not offered those tools
+            # (the tool wrapper also refuses them, app/tool_guards.py).
+            all_tools = self._tools_for_device(all_tools, connection)
 
             if self.voice_runtime == LIVE:
                 service = self._create_live_service(connection, all_tools)
@@ -1982,6 +1985,20 @@ class Application:
                 service.on_task_message = lambda text: send_task_message(text, destination)
         return service
 
+    def _tools_for_device(self, all_tools, connection):
+        profile = (getattr(connection, "profile", None)
+                   or self._device_profile(getattr(connection, "device_id", None)))
+        patterns = profile.denied_tool_patterns if profile is not None else []
+        if not patterns:
+            return all_tools
+        def name_of(tool):
+            return tool.get("name", "") if isinstance(tool, dict) else getattr(tool, "name", "")
+
+        kept = [t for t in all_tools if not tool_denied(patterns, name_of(t))]
+        if len(kept) != len(all_tools):
+            logger.info(f"⛔ {connection.device_id}: not offering {len(all_tools) - len(kept)} denied tool(s)")
+        return kept
+
     def _attach_guards(self, service, connection) -> None:
         """Per-connection state the shared tool guards and hooks read."""
         service.speaker_probe = None
@@ -1992,6 +2009,11 @@ class Application:
         service.turn_timeline = connection.turn_timeline
         service.action_gate = self.action_gate
         service.spoken_prompts = self.spoken_prompts
+        profile = (getattr(connection, "profile", None)
+                   or self._device_profile(connection.device_id))
+        service.denied_tool_patterns = profile.denied_tool_patterns if profile is not None else []
+        if service.denied_tool_patterns:
+            logger.info(f"⛔ tools denied on {connection.device_id}: {service.denied_tool_patterns}")
         if self.speaker_male_name or self.speaker_female_name:
             connection.speaker_probe = SpeakerProbe(
                 self.speaker_male_name, self.speaker_female_name

@@ -96,8 +96,8 @@ Two places hold configuration:
 | Option | Default | Purpose / when to change |
 |---|---|---|
 | `websocket_port` | `8080` | The port Voice PE devices connect to. Must match each device's `va_url` in its firmware. One add-on instance accepts multiple devices on this port; change it only on a port clash. `8081` is used by dev builds. |
-| `session_reuse_timeout_seconds` | `300` | If the device reconnects within this window (Wi-Fi blip, add-on restart), the conversation resumes where it left off. `0` = always start fresh. |
-| `max_context_messages` | `12` | How many recent exchanges the session keeps. More = better in-conversation memory, but every answer re-bills the whole history — long chats get expensive and can hit rate limits. `0` = unlimited. |
+| `session_reuse_timeout_seconds` | `300` | If the device reconnects within this window (Wi-Fi blip, add-on restart), the conversation resumes where it left off. GPT-Live only: the Realtime runtime starts each session without the earlier history. `0` = always start fresh. |
+| `max_context_messages` | `12` | How many recent exchanges the session keeps (and, on GPT-Live, restores after a reconnect). More = better in-conversation memory, but every answer re-bills the whole history — long chats get expensive and can hit rate limits. `0` = unlimited. |
 | `transcription_model` | `gpt-4o-transcribe` | Transcribes your speech when `transcription_language` is set (written to the log only with `log_transcripts`). Does **not** affect understanding — the main model hears your audio natively. Also: `gpt-live-transcribe` (low-latency live transcription), `gpt-transcribe` (completed audio), `gpt-realtime-whisper`, `gpt-4o-mini-transcribe`, `whisper-1`. |
 | `transcription_model_custom` | *(hidden)* | Custom transcription model id. |
 | `turn_detection_type` | *(unset)* | Leave unset: `semantic_vad` (understands when your sentence is finished) is the hardwired default. `server_vad` is the legacy silence-timer method, kept as an escape hatch, tuned by the three fields below. |

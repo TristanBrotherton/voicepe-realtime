@@ -24,6 +24,7 @@ import dataclasses
 import logging
 
 from app.action_gate import GateDecision, confirmation_result, replace_arguments
+from app.device_config import tool_denied
 from app.progress_ack import (
     early_progress_phrase,
     looks_like_instant_local,
@@ -61,6 +62,18 @@ class GuardedToolsMixin:
         inspects the signature to pick the calling convention).
         """
         async def liveness_tracked(params):
+            # Per-device tool denylist (devices[].tool_denylist): a tool this
+            # device may never run is refused before anything else, so no
+            # misheard phrase or model choice on that device can reach it.
+            if tool_denied(getattr(self, "denied_tool_patterns", ()) or (), function_name):
+                logger.info(f"⛔ {function_name} is denied on {getattr(self, 'device_id', '') or 'this device'}")
+                await params.result_callback({
+                    "error": (
+                        f"{function_name} isn't available on this device; it was not run. "
+                        "Tell the user briefly and do not retry."
+                    )
+                })
+                return
             # Speaker gate (fork): tools listed in male_only_tools only execute
             # when the last voice-type verdict is "male". Enforced HERE — below
             # the model — so prompt tricks can't bypass it. Fails closed on

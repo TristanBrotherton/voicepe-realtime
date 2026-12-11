@@ -577,7 +577,9 @@ class RawAudioSerializer(FrameSerializer):
             if frame.message.get('type') == 'output_batch_end':
                 if self.on_output_batch_end is not None:
                     self.on_output_batch_end(frame.message['output_batch_id'])
-                return json.dumps(frame.message)
+                # Compact, like DeviceConnection.send_json: the firmware matches
+                # "type":"output_batch_end" and its fields as exact substrings.
+                return json.dumps(frame.message, separators=(",", ":"))
         if isinstance(frame, OutputAudioRawFrame):
             if self._oob_done is not None and not self._oob_done.is_set():
                 waited_from = time.monotonic()

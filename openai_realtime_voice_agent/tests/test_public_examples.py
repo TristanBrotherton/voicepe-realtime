@@ -103,6 +103,7 @@ NON_NAME_LITERALS = {
     'Done': "the model's one-word success claim in the false-success fixtures",
     'Entry Lock': 'Home Assistant device name in the delegation and kitchen-main fixtures',
     'Front Door': 'Home Assistant device name in the action-gate fixtures',
+    'Garage': 'Home Assistant area in the action-gate fixtures',
     'Garage Door': 'Home Assistant device name in the action-gate fixtures',
     'Generic': "first word of test_progress_ack.py's module docstring",
     'Hass': 'prefix of every Home Assistant intent name',

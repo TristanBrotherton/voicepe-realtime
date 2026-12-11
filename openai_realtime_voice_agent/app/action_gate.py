@@ -213,7 +213,16 @@ class ActionGate:
         window_s: float = 30.0,
         clock: Callable[[], float] = time.monotonic,
     ):
-        self.rules = {r.strip().lower() for r in rules if r and r.strip()}
+        requested = {r.strip().lower() for r in rules if r and r.strip()}
+        # An unknown word ("doors", "valve") used to be accepted silently and
+        # guarded nothing; say so at startup (#82).
+        self.unknown_rules = sorted(requested - set(ALL_RULES))
+        if self.unknown_rules:
+            logger.warning(
+                f"⚠️ confirm_actions: ignoring unknown {self.unknown_rules}; "
+                f"valid words are {', '.join(ALL_RULES)} (use confirm_tools for specific tools)"
+            )
+        self.rules = requested & set(ALL_RULES)
         self.extra_tools = {t.strip() for t in extra_tools if t and t.strip()}
         self.directory = directory or EntityDirectory()
         self.tool_descriptions = dict(tool_descriptions or {})
@@ -354,7 +363,8 @@ class ActionGate:
             return "lock"
         if domain == "alarm_control_panel" and "alarm" in self.rules:
             return "alarm"
-        if domain == "cover" and device_class in ("garage", "gate", "door") and device_class in self.rules:
+        # A garage/gate/door class without a domain still means covers.
+        if domain in ("cover", "") and device_class in ("garage", "gate", "door") and device_class in self.rules:
             if intent in _OPEN_INTENTS:
                 if intent == "HassSetPosition":
                     try:
@@ -421,6 +431,20 @@ class ActionGate:
                     rule = self._name_rule(name, canonical_name)
                     if rule:
                         return GateDecision(True, self._summary(canonical_name, name, rule), rule)
+            elif "cover" in {d.lower() for d in domains} and not classes:
+                # No name and no device class: the call reaches every cover in
+                # its area (or the house), so "open the garage" sent as
+                # {domain: cover, area: Garage} would open a garage door unasked.
+                # Hold it when a garage, gate or door cover can be among them.
+                areas = _as_list(args.get("area"))
+                covers = await self.directory.lookup_area(areas[0], "cover") if len(areas) == 1 else []
+                if not covers:  # area membership unknown: any cover may be reached
+                    covers = await self.directory.in_domain("cover")
+                for entity in covers:
+                    rule = self._target_rule("cover", entity.device_class, canonical_name, args)
+                    if rule:
+                        target = f"the covers in {areas[0]}" if len(areas) == 1 else "all covers"
+                        return GateDecision(True, self._summary(canonical_name, target, rule), rule)
             return GateDecision(False)
         # Exposed scripts and other tools: judge by name + description.
         text = f"{function_name} {self.tool_descriptions.get(function_name, '')}".replace("_", " ")
@@ -444,10 +468,14 @@ class ActionGate:
                 user_turn_seq: int, wake_seq: int,
                 require_prompt_boundary: bool = False) -> PendingAction:
         self._expire()
-        for pending in self._pending.values():
+        for pending in list(self._pending.values()):
             if (pending.device_id == device_id and pending.function_name == function_name
                     and pending.arguments == arguments):
-                return pending
+                if pending.wake_seq == wake_seq:
+                    return pending
+                # Held in an earlier conversation: take() can never accept it
+                # now, so the repeated request gets a fresh hold and window.
+                self._pending.pop(pending.confirm_id, None)
         pending = PendingAction(
             confirm_id=secrets.token_hex(3),
             device_id=device_id,

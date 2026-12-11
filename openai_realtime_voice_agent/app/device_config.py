@@ -19,9 +19,16 @@ Example option (YAML):
         timer_ring_entity: switch.hallway_voice_timer_ringing
         live_max_usd_per_day: 1
         live_max_session_minutes_per_day: 20
+        tool_denylist: script__garden_*,intent_script__GateOpen
+
+``tool_denylist`` names tools this device may never run (comma separated,
+shell-style wildcards allowed, matched against the full tool name and the
+name without its ``server__`` prefix, case-insensitively). It suits a test
+device whose misheard trial phrases must not reach real household scripts.
 """
 from __future__ import annotations
 
+import fnmatch
 import json
 import logging
 import os
@@ -37,7 +44,7 @@ _INT_FIELDS = ("port", "announce_port", "follow_up_listen_seconds", "follow_up_o
                "wake_open_delay_ms", "playback_prebuffer_ms", "output_lead_buffer_ms",
                "chain_prime_ms", "utt_cushion_ms", "speaker_lead_cap_ms")
 _FLOAT_FIELDS = ("live_max_usd_per_day", "live_max_session_minutes_per_day")
-_STR_FIELDS = ("timer_ring_entity", "room", "voice")
+_STR_FIELDS = ("timer_ring_entity", "room", "voice", "tool_denylist")
 
 
 @dataclass(frozen=True)
@@ -62,10 +69,30 @@ class DeviceProfile:
     timer_ring_entity: Optional[str] = None
     room: Optional[str] = None
     voice: Optional[str] = None
+    # Tools this device may never run (comma-separated names or wildcards).
+    tool_denylist: Optional[str] = None
+
+    @property
+    def denied_tool_patterns(self) -> List[str]:
+        return [p.strip().lower() for p in (self.tool_denylist or "").split(",") if p.strip()]
+
+    def denies_tool(self, function_name: str) -> bool:
+        return tool_denied(self.denied_tool_patterns, function_name)
 
     @property
     def has_own_caps(self) -> bool:
         return self.live_max_usd_per_day is not None or self.live_max_session_minutes_per_day is not None
+
+
+def tool_denied(patterns: Iterable[str], function_name: str) -> bool:
+    """True when a denylist pattern matches the tool, with or without its
+    ``server__`` namespace (``script__x`` and ``x`` both match ``script__x``)."""
+    name = str(function_name or "").strip().lower()
+    if not name:
+        return False
+    short = name.rsplit("__", 1)[-1]
+    wanted = [str(p).strip().lower() for p in patterns if str(p).strip()]
+    return any(fnmatch.fnmatchcase(name, p) or fnmatch.fnmatchcase(short, p) for p in wanted)
 
 
 def _profile(raw: Any) -> Optional[DeviceProfile]:
