@@ -2,6 +2,40 @@
 
 All notable changes to this add-on. Newest first.
 
+## 0.22.1 (fork)
+
+Works with any firmware.
+
+### Added
+
+- **`devices[].tool_denylist`**: tools a device may never run (comma
+  separated, wildcards allowed, e.g. `script__garden_*`). The device is not
+  offered them, and the add-on refuses them below the model if called anyway.
+  Meant for a test device, so a misheard trial phrase cannot run a real
+  household script.
+
+### Fixed (both runtimes)
+
+- **Confirmations: a repeated request after a new wake is held afresh.** It
+  used to reuse the earlier hold, so the user's "yes" was refused as a new
+  conversation, or the hold had only seconds left. Held confirmations are also
+  dropped when the device disconnects, since the next connection restarts its
+  wake and turn counters (#89, reported by marcello-star).
+- **Confirmations: cover calls without a name are held** when a garage, gate
+  or door cover can be among their targets ("open the garage" sent as an area
+  call), and a garage, gate or door device class without a domain counts as a
+  cover (#89).
+- **Unknown `confirm_actions` words** (e.g. `doors`) are reported in the log
+  at startup instead of being accepted silently (#82).
+
+### Fixed (Realtime runtime)
+
+- **`output_batch_end` is sent compactly** (`live_router: false`), so the
+  firmware recognises it and confirmations after a reply can be armed (#93).
+- **The log no longer claims a restored conversation was sent to OpenAI.**
+  History restore after a reconnect is GPT-Live only; the docs now say so
+  (#92).
+
 ## 0.22.0 (fork)
 
 Works with any firmware; firmware 1.4.0 sends the new samples.
